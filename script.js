@@ -1,9 +1,9 @@
 /* 
    ================================================================
-   Подключается в index.html в самом низу строкой:
+   Подключается на обеих страницах (index.html и stories.html) в самом низу строкой:
    <script src="script.js"></script>
 
-   Здесь четыре независимых блока:
+   Здесь пять независимых блоков (пятый — форма на stories.html):
    0. Включаем "режим JS" (для аккуратного сворачивания блоков)
    1. Hero — смена слов-якорей
    2. Якоря (блок II) — раскрытие карточки по клику
@@ -83,4 +83,110 @@ if (methodsGrid) {
   });
 
   observer.observe(methodsGrid);
+}
+
+
+/* ---------- 5. ФОРМА «РАССКАЖИ СВОЮ ИСТОРИЮ» (stories.html) ----------
+   Что происходит при отправке:
+   1) проверяем поля (имя, тип якоря, история, согласие);
+   2) если скрытое поле-ловушка заполнено — это бот, молча «успех»;
+   3) отправляем данные POST-запросом на адрес Google Apps Script
+      (он дописывает строку в Google Таблицу);
+   4) показываем сообщение «спасибо» или ошибку.
+
+   >>> ВСТАВЬ СЮДА АДРЕС из Apps Script (после «Развёртывания»),
+   >>> он заканчивается на /exec. Подробности — в инструкции. */
+const FORM_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwLIxQTYFOwjNMHIIJ4JLYQrehqhlpVARoKA2I0EhJGYRm4258GZ34259ksLg5gbZ1H/exec';
+
+const shareForm = document.getElementById('share-form');
+
+if (shareForm) {
+  const statusEl  = document.getElementById('form-status');
+  const submitBtn = document.getElementById('share-submit');
+  const storyEl   = document.getElementById('f-story');
+  const counterEl = document.getElementById('story-counter');
+
+  // Счётчик символов под полем «история»
+  function updateCounter() {
+    counterEl.textContent = storyEl.value.length + ' / ' + storyEl.maxLength;
+  }
+  storyEl.addEventListener('input', updateCounter);
+  updateCounter();
+
+  // Показать / очистить текст ошибки под конкретным полем
+  function setError(name, text) {
+    const box = shareForm.querySelector('.field-error[data-for="' + name + '"]');
+    if (!box) return;
+    box.textContent = text || '';
+    const field = box.closest('.field');
+    if (field) field.classList.toggle('has-error', !!text);
+  }
+
+  // Проверка полей. Возвращает true, если всё заполнено верно.
+  function validate() {
+    const f = shareForm.elements;
+    let ok = true;
+    ['name', 'contact', 'anchor', 'story', 'consent'].forEach(function (n) { setError(n, ''); });
+
+    if (f.name.value.trim().length < 2) { setError('name', 'Напиши, как тебя зовут.'); ok = false; }
+    if (!shareForm.querySelector('input[name="anchor"]:checked')) { setError('anchor', 'Выбери тип якоря.'); ok = false; }
+    if (f.story.value.trim().length < 10) { setError('story', 'Расскажи чуть подробнее — хотя бы пару слов.'); ok = false; }
+    if (!f.consent.checked) { setError('consent', 'Нужно твоё согласие.'); ok = false; }
+    return ok;
+  }
+
+  // Экран «спасибо»
+  function showThanks() {
+    shareForm.classList.add('is-sent');
+    statusEl.classList.remove('is-error');
+    statusEl.innerHTML = 'Спасибо, история получена.<span class="thanks-sub">Если захочешь добавить ещё один якорь — форма снова к твоим услугам.</span>' +
+      '<button type="button" class="thanks-again" id="thanks-again">Рассказать ещё одну</button>';
+    document.getElementById('thanks-again').addEventListener('click', function () {
+      shareForm.reset();
+      updateCounter();
+      shareForm.classList.remove('is-sent');
+      statusEl.textContent = '';
+    });
+  }
+
+  shareForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    statusEl.textContent = '';
+    statusEl.classList.remove('is-error');
+
+    if (!validate()) {
+      const firstBad = shareForm.querySelector('.field-error:not(:empty)');
+      if (firstBad) firstBad.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    // Бот заполнил скрытое поле — делаем вид, что всё хорошо, но ничего не отправляем
+    if (shareForm.elements.website.value) { showThanks(); return; }
+
+    if (FORM_ENDPOINT.indexOf('https://') !== 0) {
+      statusEl.classList.add('is-error');
+      statusEl.textContent = 'Форма ещё не подключена к таблице: в script.js не вставлен адрес Apps Script.';
+      return;
+    }
+
+    const data = new URLSearchParams();
+    ['name', 'contact', 'story', 'website'].forEach(function (n) { data.append(n, shareForm.elements[n].value.trim()); });
+    data.append('anchor', shareForm.querySelector('input[name="anchor"]:checked').value);
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Отправляю…';
+
+    // mode:'no-cors' — Google отвечает без CORS-заголовков, поэтому ответ мы не читаем.
+    // Если сеть работает и запрос ушёл — считаем успехом.
+    fetch(FORM_ENDPOINT, { method: 'POST', mode: 'no-cors', body: data })
+      .then(function () { showThanks(); })
+      .catch(function () {
+        statusEl.classList.add('is-error');
+        statusEl.textContent = 'Не получилось отправить. Проверь интернет и попробуй ещё раз.';
+      })
+      .finally(function () {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Отправить историю →';
+      });
+  });
 }
